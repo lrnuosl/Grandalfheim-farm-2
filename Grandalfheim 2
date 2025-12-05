@@ -1,0 +1,50 @@
+--// Hitbox Size GUI + Function
+local Players = game:GetService("Players")
+local player = Players.LocalPlayer
+local camera = workspace.CurrentCamera
+
+-- Create simple GUI
+local screenGui = Instance.new("ScreenGui")
+screenGui.Parent = player:WaitForChild("PlayerGui")
+
+local frame = Instance.new("Frame")
+frame.Size = UDim2.new(0, 200, 0, 100)
+frame.Position = UDim2.new(0, 20, 0, 200)
+frame.BackgroundColor3 = Color3.new(0.1, 0.1, 0.1)
+frame.Parent = screenGui
+
+local textbox = Instance.new("TextBox")
+textbox.Size = UDim2.new(1, -10, 0, 30)
+textbox.Position = UDim2.new(0, 5, 0, 5)
+textbox.PlaceholderText = "Hitbox size (ex: 5)"
+textbox.Text = ""
+textbox.Parent = frame
+
+local button = Instance.new("TextButton")
+button.Size = UDim2.new(1, -10, 0, 30)
+button.Position = UDim2.new(0, 5, 0, 45)
+button.Text = "Apply Size"
+button.Parent = frame
+
+-- Function to resize hitboxes
+local function resizeHitboxes(size)
+    for _, npc in pairs(workspace:GetChildren()) do
+        if npc:IsA("Model") and npc:FindFirstChild("Humanoid") then
+            if npc.Name == "Enemy" then
+                local root = npc:FindFirstChild("HumanoidRootPart")
+                if root then
+                    root.Size = Vector3.new(size, size, size)
+                    root.Massless = true
+                    root.CanCollide = false
+                end
+            end
+        end
+    end
+end
+
+button.MouseButton1Click:Connect(function()
+    local size = tonumber(textbox.Text)
+    if size then
+        resizeHitboxes(size)
+    end
+end)
