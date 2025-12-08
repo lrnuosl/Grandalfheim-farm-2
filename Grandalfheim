@@ -1,0 +1,560 @@
+-- Grandalfheim Temple of Beginning Auto Completion Script
+-- Version 1.0
+-- Created for educational purposes only
+
+-- Configuration Section
+local Config = {
+    -- General Settings
+    Enabled = false,
+    AutoStart = false,
+    DelayBetweenActions = 0.1,
+    MaxRetryAttempts = 3,
+    
+    -- Combat Settings
+    AutoAttack = true,
+    AutoSkills = true,
+    AutoHeal = true,
+    HealthThreshold = 0.3,
+    SkillDelay = 0.5,
+    
+    -- Movement Settings
+    AutoMove = true,
+    PathfindingEnabled = true,
+    WalkSpeed = 16,
+    JumpPower = 50,
+    
+    -- Dungeon Settings
+    AutoEnterDungeon = true,
+    AutoSolvePuzzles = true,
+    AutoCollectLoot = true,
+    AutoExitOnComplete = true,
+    
+    -- Safety Settings
+    AntiDetection = true,
+    RandomizeDelays = true,
+    HumanLikeMovement = true,
+    StopOnPlayerNearby = true,
+    
+    -- UI Settings
+    ShowNotifications = true,
+    ShowDebugInfo = false,
+    CompactMode = false
+}
+
+-- Services
+local Players = game:GetService("Players")
+local Workspace = game:GetService("Workspace")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
+local PathfindingService = game:GetService("PathfindingService")
+
+-- Player and Character Variables
+local Player = Players.LocalPlayer
+local Character = Player.Character or Player.CharacterAdded:Wait()
+local Humanoid = Character:WaitForChild("Humanoid")
+local HumanoidRootPart = Character:WaitForChild("HumanoidRootPart")
+
+-- Script State
+local State = {
+    CurrentDungeon = nil,
+    CurrentRoom = 1,
+    Enemies = {},
+    Puzzles = {},
+    Loot = {},
+    IsInDungeon = false,
+    IsFighting = false,
+    IsSolvingPuzzle = false,
+    LastAction = tick()
+}
+
+-- Utility Functions
+local function getRandomDelay(baseDelay)
+    if Config.RandomizeDelays then
+        return baseDelay + (math.random() - 0.5) * baseDelay * 0.5
+    end
+    return baseDelay
+end
+
+local function waitForAction()
+    local delay = getRandomDelay(Config.DelayBetweenActions)
+    task.wait(delay)
+    State.LastAction = tick()
+end
+
+local function findNearestEnemy()
+    local nearestEnemy = nil
+    local nearestDistance = math.huge
+    
+    for _, enemy in pairs(State.Enemies) do
+        if enemy and enemy:FindFirstChild("HumanoidRootPart") and enemy.Humanoid.Health > 0 then
+            local distance = (HumanoidRootPart.Position - enemy.HumanoidRootPart.Position).Magnitude
+            if distance < nearestDistance then
+                nearestDistance = distance
+                nearestEnemy = enemy
+            end
+        end
+    end
+    
+    return nearestEnemy, nearestDistance
+end
+
+local function findNearestLoot()
+    local nearestLoot = nil
+    local nearestDistance = math.huge
+    
+    for _, item in pairs(Workspace:GetDescendants()) do
+        if item:IsA("Model") and item:FindFirstChild("TouchTransparency") and item.TouchTransparency == 0 then
+            if string.find(item.Name:lower(), "loot") or string.find(item.Name:lower(), "chest") or string.find(item.Name:lower(), "reward") then
+                local distance = (HumanoidRootPart.Position - item:GetPrimaryPartCFrame().Position).Magnitude
+                if distance < nearestDistance and distance < 50 then
+                    nearestDistance = distance
+                    nearestLoot = item
+                end
+            end
+        end
+    end
+    
+    return nearestLoot, nearestDistance
+end
+
+local function moveToPosition(position, callback)
+    if not Config.AutoMove then return end
+    
+    local path = PathfindingService:CreatePath({
+        AgentRadius = 2,
+        AgentHeight = 5,
+        AgentCanJump = true,
+        WaypointSpacing = 4
+    })
+    
+    local success, errorMessage = pcall(function()
+        path:ComputeAsync(HumanoidRootPart.Position, position)
+    end)
+    
+    if success and path.Status == Enum.PathStatus.Success then
+        local waypoints = path:GetWaypoints()
+        
+        for i, waypoint in ipairs(waypoints) do
+            if waypoint.Action == Enum.PathWaypointAction.Jump then
+                Humanoid.Jump = true
+            end
+            
+            local targetPosition = waypoint.Position
+            local tweenInfo = TweenInfo.new(
+                getRandomDelay(0.5),
+                Enum.EasingStyle.Quad,
+                Enum.EasingDirection.InOut
+            )
+            
+            local tween = TweenService:Create(HumanoidRootPart, tweenInfo, {
+                CFrame = CFrame.new(targetPosition)
+            })
+            
+            tween:Play()
+            tween.Completed:Wait()
+            waitForAction()
+        end
+        
+        if callback then callback() end
+    end
+end
+
+-- Dungeon Entry Functions
+local function enterTempleOfBeginning()
+    -- Find the Temple of Beginning entrance
+    local templeEntrance = nil
+    
+    for _, part in pairs(Workspace:GetDescendants()) do
+        if part:IsA("Part") or part:IsA("Model") then
+            if string.find(part.Name:lower(), "temple") and string.find(part.Name:lower(), "beginning") then
+                templeEntrance = part
+                break
+            end
+        end
+    end
+    
+    if templeEntrance then
+        moveToPosition(templeEntrance:GetPrimaryPartCFrame().Position, function()
+            -- Try to interact with entrance
+            fireproximityprompt(templeEntrance:FindFirstChildOfClass("ProximityPrompt"))
+            waitForAction()
+            
+            -- Look for confirmation button
+            for _, button in pairs(Players.LocalPlayer.PlayerGui:GetDescendants()) do
+                if button:IsA("TextButton") and string.find(button.Text:lower(), "enter") then
+                    fireclickdetector(button)
+                    break
+                end
+            end
+        end)
+        
+        if Config.ShowNotifications then
+            print("[Grandalfheim Auto] Entering Temple of Beginning...")
+        end
+    end
+end
+
+-- Combat Functions
+local function attackEnemy(enemy)
+    if not Config.AutoAttack or not enemy then return end
+    
+    State.IsFighting = true
+    
+    -- Move within attack range
+    local targetPosition = enemy.HumanoidRootPart.Position
+    moveToPosition(targetPosition + Vector3.new(0, 0, 5))
+    
+    -- Face the enemy
+    HumanoidRootPart.CFrame = CFrame.new(HumanoidRootPart.Position, targetPosition)
+    
+    -- Auto attack
+    while enemy and enemy.Humanoid and enemy.Humanoid.Health > 0 and Config.Enabled do
+        -- Basic attack
+        if UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) then
+            UserInputService.InputBegan:Fire(Enum.UserInputType.MouseButton1)
+        end
+        
+        -- Use skills if enabled
+        if Config.AutoSkills then
+            task.wait(Config.SkillDelay)
+            -- Simulate skill usage (customize based on game mechanics)
+            UserInputService:InputBegan:Fire(Enum.KeyCode.One)
+            UserInputService:InputBegan:Fire(Enum.KeyCode.Two)
+            UserInputService:InputBegan:Fire(Enum.KeyCode.Three)
+        end
+        
+        -- Auto heal if health is low
+        if Config.AutoHeal and Humanoid.Health / Humanoid.MaxHealth < Config.HealthThreshold then
+            UserInputService:InputBegan:Fire(Enum.KeyCode.H)
+        end
+        
+        task.wait(0.1)
+    end
+    
+    State.IsFighting = false
+    waitForAction()
+end
+
+-- Puzzle Solving Functions
+local function solvePuzzle(puzzle)
+    if not Config.AutoSolvePuzzles then return end
+    
+    State.IsSolvingPuzzle = true
+    
+    -- Different puzzle types based on common patterns
+    if string.find(puzzle.Name:lower(), "switch") or string.find(puzzle.Name:lower(), "button") then
+        -- Switch/button puzzles - activate all switches in sequence
+        for _, switch in pairs(puzzle:GetDescendants()) do
+            if switch:IsA("ClickDetector") or switch:FindFirstChildOfClass("ProximityPrompt") then
+                moveToPosition(switch.Position, function()
+                    fireclickdetector(switch)
+                    fireproximityprompt(switch:FindFirstChildOfClass("ProximityPrompt"))
+                end)
+                waitForAction()
+            end
+        end
+        
+    elseif string.find(puzzle.Name:lower(), "door") or string.find(puzzle.Name:lower(), "gate") then
+        -- Door puzzles - find and use keys or mechanisms
+        for _, mechanism in pairs(puzzle:GetDescendants()) do
+            if mechanism:IsA("Part") and mechanism.BrickColor == BrickColor.new("Bright yellow") then
+                moveToPosition(mechanism.Position, function()
+                    firetouchinterest(HumanoidRootPart, mechanism, 0)
+                    firetouchinterest(HumanoidRootPart, mechanism, 1)
+                end)
+                waitForAction()
+            end
+        end
+        
+    elseif string.find(puzzle.Name:lower(), "floor") or string.find(puzzle.Name:lower(), "tile") then
+        -- Floor tile puzzles - step on correct tiles
+        local correctTiles = {}
+        for _, tile in pairs(puzzle:GetChildren()) do
+            if tile:IsA("Part") and tile.BrickColor == BrickColor.new("Bright green") then
+                table.insert(correctTiles, tile)
+            end
+        end
+        
+        for _, tile in pairs(correctTiles) do
+            moveToPosition(tile.Position)
+            waitForAction()
+        end
+    end
+    
+    State.IsSolvingPuzzle = false
+end
+
+-- Loot Collection Functions
+local function collectLoot()
+    if not Config.AutoCollectLoot then return end
+    
+    local loot, distance = findNearestLoot()
+    
+    while loot and distance < 50 and Config.Enabled do
+        moveToPosition(loot:GetPrimaryPartCFrame().Position, function()
+            -- Try to interact with loot
+            for _, prompt in pairs(loot:GetDescendants()) do
+                if prompt:IsA("ProximityPrompt") then
+                    fireproximityprompt(prompt)
+                elseif prompt:IsA("ClickDetector") then
+                    fireclickdetector(prompt)
+                end
+            end
+        end)
+        
+        waitForAction()
+        loot, distance = findNearestLoot()
+    end
+end
+
+-- Dungeon Progression Functions
+local function scanDungeonRoom()
+    State.Enemies = {}
+    State.Puzzles = {}
+    
+    -- Scan for enemies
+    for _, object in pairs(Workspace:GetDescendants()) do
+        if object:IsA("Model") and object:FindFirstChild("Humanoid") then
+            if object.Humanoid.Health > 0 and not Players:GetPlayerFromCharacter(object) then
+                table.insert(State.Enemies, object)
+            end
+        end
+    end
+    
+    -- Scan for puzzles
+    for _, object in pairs(Workspace:GetDescendants()) do
+        if string.find(object.Name:lower(), "puzzle") or 
+           string.find(object.Name:lower(), "switch") or
+           string.find(object.Name:lower(), "door") or
+           string.find(object.Name:lower(), "button") then
+            table.insert(State.Puzzles, object)
+        end
+    end
+end
+
+local function processCurrentRoom()
+    scanDungeonRoom()
+    
+    -- Fight enemies first
+    if #State.Enemies > 0 then
+        if Config.ShowNotifications then
+            print("[Grandalfheim Auto] Fighting " .. #State.Enemies .. " enemies...")
+        end
+        
+        for _, enemy in pairs(State.Enemies) do
+            if enemy and enemy.Humanoid and enemy.Humanoid.Health > 0 then
+                attackEnemy(enemy)
+            end
+        end
+    end
+    
+    -- Solve puzzles
+    if #State.Puzzles > 0 then
+        if Config.ShowNotifications then
+            print("[Grandalfheim Auto] Solving " .. #State.Puzzles .. " puzzles...")
+        end
+        
+        for _, puzzle in pairs(State.Puzzles) do
+            solvePuzzle(puzzle)
+        end
+    end
+    
+    -- Collect loot
+    collectLoot()
+    
+    State.CurrentRoom = State.CurrentRoom + 1
+end
+
+-- Main Dungeon Loop
+local function runDungeonLoop()
+    while Config.Enabled do
+        -- Check if in dungeon
+        if not State.IsInDungeon then
+            if Config.AutoEnterDungeon then
+                enterTempleOfBeginning()
+                task.wait(5)
+                continue
+            end
+        end
+        
+        -- Process current room
+        processCurrentRoom()
+        
+        -- Check if dungeon is complete
+        -- This would need to be customized based on game-specific completion conditions
+        if State.CurrentRoom > 10 then -- Example condition
+            if Config.AutoExitOnComplete then
+                -- Exit dungeon logic here
+                State.IsInDungeon = false
+                State.CurrentRoom = 1
+                break
+            end
+        end
+        
+        task.wait(1)
+    end
+end
+
+-- UI Creation
+local function createGUI()
+    local screenGui = Instance.new("ScreenGui")
+    screenGui.Name = "GrandalfheimAutoGUI"
+    screenGui.Parent = Players.LocalPlayer:WaitForChild("PlayerGui")
+    
+    local mainFrame = Instance.new("Frame")
+    mainFrame.Name = "MainFrame"
+    mainFrame.Size = Config.CompactMode and UDim2.new(0, 200, 0, 150) or UDim2.new(0, 250, 0, 300)
+    mainFrame.Position = UDim2.new(0, 10, 0, 10)
+    mainFrame.BackgroundColor3 = Color3.new(0.1, 0.1, 0.1)
+    mainFrame.BorderSizePixel = 2
+    mainFrame.BorderColor3 = Color3.new(0, 0.5, 1)
+    mainFrame.Parent = screenGui
+    
+    local titleLabel = Instance.new("TextLabel")
+    titleLabel.Name = "TitleLabel"
+    titleLabel.Size = UDim2.new(1, 0, 0, 30)
+    titleLabel.Position = UDim2.new(0, 0, 0, 0)
+    titleLabel.BackgroundTransparency = 1
+    titleLabel.Text = "Temple Auto v1.0"
+    titleLabel.TextColor3 = Color3.new(1, 1, 1)
+    titleLabel.TextScaled = true
+    titleLabel.Font = Enum.Font.SourceSansBold
+    titleLabel.Parent = mainFrame
+    
+    local toggleButton = Instance.new("TextButton")
+    toggleButton.Name = "ToggleButton"
+    toggleButton.Size = UDim2.new(0.8, 0, 0, 30)
+    toggleButton.Position = UDim2.new(0.1, 0, 0.15, 0)
+    toggleButton.BackgroundColor3 = Color3.new(0.2, 0.2, 0.2)
+    toggleButton.Text = "Start Auto"
+    toggleButton.TextColor3 = Color3.new(1, 1, 1)
+    toggleButton.Font = Enum.Font.SourceSans
+    toggleButton.Parent = mainFrame
+    
+    local statusLabel = Instance.new("TextLabel")
+    statusLabel.Name = "StatusLabel"
+    statusLabel.Size = UDim2.new(1, 0, 0, 20)
+    statusLabel.Position = UDim2.new(0, 0, 0.3, 0)
+    statusLabel.BackgroundTransparency = 1
+    statusLabel.Text = "Status: Idle"
+    statusLabel.TextColor3 = Color3.new(0.5, 1, 0.5)
+    statusLabel.Font = Enum.Font.SourceSans
+    statusLabel.Parent = mainFrame
+    
+    -- Button functionality
+    toggleButton.MouseButton1Click:Connect(function()
+        Config.Enabled = not Config.Enabled
+        toggleButton.Text = Config.Enabled and "Stop Auto" or "Start Auto"
+        toggleButton.BackgroundColor3 = Config.Enabled and Color3.new(0.5, 0.2, 0.2) or Color3.new(0.2, 0.2, 0.2)
+        statusLabel.Text = Config.Enabled and "Status: Running" or "Status: Idle"
+        
+        if Config.Enabled then
+            task.spawn(runDungeonLoop)
+        end
+    end)
+    
+    -- Make GUI draggable
+    local dragging = false
+    local dragStart = nil
+    local startPos = nil
+    
+    mainFrame.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 then
+            dragging = true
+            dragStart = input.Position
+            startPos = mainFrame.Position
+        end
+    end)
+    
+    UserInputService.InputChanged:Connect(function(input)
+        if dragging and input.UserInputType == Enum.UserInputType.MouseMovement then
+            local delta = input.Position - dragStart
+            mainFrame.Position = UDim2.new(
+                startPos.X.Scale,
+                startPos.X.Offset + delta.X,
+                startPos.Y.Scale,
+                startPos.Y.Offset + delta.Y
+            )
+        end
+    end)
+    
+    UserInputService.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 then
+            dragging = false
+        end
+    end)
+    
+    return screenGui
+end
+
+-- Safety Features
+local function implementAntiDetection()
+    if not Config.AntiDetection then return end
+    
+    -- Random movement patterns
+    RunService.Heartbeat:Connect(function()
+        if Config.Enabled and Config.HumanLikeMovement and not State.IsFighting then
+            if math.random() < 0.01 then -- 1% chance per frame
+                local randomOffset = Vector3.new(
+                    math.random(-2, 2),
+                    0,
+                    math.random(-2, 2)
+                )
+                HumanoidRootPart:Move(HumanoidRootPart.Position + randomOffset)
+            end
+        end
+    end)
+    
+    -- Stop when other players are nearby
+    RunService.Heartbeat:Connect(function()
+        if Config.Enabled and Config.StopOnPlayerNearby then
+            for _, player in pairs(Players:GetPlayers()) do
+                if player ~= Player and player.Character and player.Character:FindFirstChild("HumanoidRootPart") then
+                    local distance = (HumanoidRootPart.Position - player.Character.HumanoidRootPart.Position).Magnitude
+                    if distance < 20 then
+                        Config.Enabled = false
+                        if Config.ShowNotifications then
+                            warn("[Grandalfheim Auto] Player nearby - auto stopped for safety")
+                        end
+                    end
+                end
+            end
+        end
+    end)
+end
+
+-- Initialization
+local function initialize()
+    -- Wait for game to load
+    game.Loaded:Wait()
+    
+    -- Create GUI
+    local gui = createGUI()
+    
+    -- Implement safety features
+    implementAntiDetection()
+    
+    -- Auto start if enabled
+    if Config.AutoStart then
+        task.wait(3)
+        Config.Enabled = true
+        task.spawn(runDungeonLoop)
+    end
+    
+    if Config.ShowNotifications then
+        print("[Grandalfheim Auto] Script loaded successfully!")
+        print("[Grandalfheim Auto] Press Start Auto to begin dungeon automation")
+    end
+end
+
+-- Start the script
+initialize()
+
+-- Cleanup on remove
+Players.LocalPlayer:OnDisconnect(function()
+    if Config.ShowDebugInfo then
+        print("[Grandalfheim Auto] Script unloaded")
+    end
+end)
