@@ -1,0 +1,174 @@
+-- Server: AutoTempleRun.lua
+-- Place in ServerScriptService. Requires a RemoteEvent in ReplicatedStorage named "AutoDungeonToggleRE".
+-- CONFIGURE the references below to match your game's object names/paths.
+
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+
+local AutoToggleRE = ReplicatedStorage:WaitForChild("AutoDungeonToggleRE")
+
+-- ======= CONFIG - edit these to match your place =======
+local CONFIG = {
+    AdminUserIds = {12345678}, -- put owner / admin Roblox userIds here
+    StartSpawn = workspace:WaitForChild("TempleStartSpawn"), -- spawn CFrame or part
+    -- Two alternate waypoint lists (Parkour / Monster). Fill with Parts or Vector3s in Workspace:
+    ParkourPath = {
+        workspace:WaitForChild("Waypoints"):WaitForChild("P1"),
+        workspace:WaitForChild("Waypoints"):WaitForChild("P2"),
+        workspace:WaitForChild("Waypoints"):WaitForChild("P3"),
+    },
+    MonsterPath = {
+        workspace:WaitForChild("Waypoints"):WaitForChild("M1"),
+        workspace:WaitForChild("Waypoints"):WaitForChild("M2"),
+        workspace:WaitForChild("Waypoints"):WaitForChild("M3"),
+    },
+    -- Puzzle rooms: each entry names the altar parts and the crate models expected
+    Puzzle = {
+        Angels = {
+            Altars = {
+                workspace:WaitForChild("Puzzle"):WaitForChild("Angels"):WaitForChild("Altar1"),
+                workspace:WaitForChild("Puzzle"):WaitForChild("Angels"):WaitForChild("Altar2"),
+            },
+            Crates = {
+                workspace:WaitForChild("Boxes"):WaitForChild("AngelBox1"),
+                workspace:WaitForChild("Boxes"):WaitForChild("AngelBox2"),
+            }
+        },
+        Demons = {
+            Altars = {
+                workspace:WaitForChild("Puzzle"):WaitForChild("Demons"):WaitForChild("Altar1"),
+                workspace:WaitForChild("Puzzle"):WaitForChild("Demons"):WaitForChild("Altar2"),
+            },
+            Crates = {
+                workspace:WaitForChild("Boxes"):WaitForChild("DemonBox1"),
+                workspace:WaitForChild("Boxes"):WaitForChild("DemonBox2"),
+            }
+        }
+    },
+    BossPad = workspace:WaitForChild("BossPad"), -- the pad you must touch to teleport to boss
+    TeleportToBossRoomCFrame = workspace:WaitForChild("BossRoomEntry").CFrame,
+    MoveDelay = 0.6, -- seconds between waypoint teleports
+    UsePath = "MonsterPath" -- default path: "ParkourPath" or "MonsterPath"
+}
+-- ======= END CONFIG ===================================
+
+local activeAdmins = {} -- map player.UserId => bool
+
+-- helper: isAdmin
+local function isAdmin(player)
+    for _, id in ipairs(CONFIG.AdminUserIds) do
+        if player.UserId == id then return true end
+    end
+    return false
+end
+
+-- teleport player's character's HumanoidRootPart to a CFrame/Part
+local function safeTeleportCharacter(player, targetCFrame)
+    if not player.Character then return false end
+    local hrp = player.Character:FindFirstChild("HumanoidRootPart")
+    if not hrp then return false end
+    hrp.CFrame = (typeof(targetCFrame) == "CFrame" and targetCFrame) or (targetCFrame.CFrame or targetCFrame.Position and CFrame.new(targetCFrame.Position)) 
+    return true
+end
+
+-- move a crate model to an altar (server-side): safe method for testing
+local function placeCrateOnAltar(crateModel, altarPart)
+    if not crateModel or not altarPart then return end
+    -- if crateModel is a Model, move its PrimaryPart or set its PrimaryPart to the root part
+    if crateModel:IsA("Model") then
+        local prim = crateModel.PrimaryPart or crateModel:FindFirstChildWhichIsA("BasePart")
+        if prim then
+            -- set model CFrame to altar CFrame + small offset
+            local target = altarPart.CFrame * CFrame.new(0, prim.Size.Y/2 + 0.1, 0)
+            prim.CFrame = target
+        end
+    elseif crateModel:IsA("BasePart") then
+        crateModel.CFrame = altarPart.CFrame * CFrame.new(0, crateModel.Size.Y/2 + 0.1, 0)
+    end
+end
+
+-- do puzzle: place each crate on corresponding altar
+local function solvePuzzleSection(section)
+    if not section or not section.Altars or not section.Crates then return end
+    for i = 1, math.min(#section.Altars, #section.Crates) do
+        local altar = section.Altars[i]
+        local crate = section.Crates[i]
+        placeCrateOnAltar(crate, altar)
+        wait(0.3)
+    end
+    -- optionally fire any in-world triggers (e.g., a RemoteEvent that the map listens to)
+    -- Example: if there is a BindableEvent named "PuzzleCompleted" under the section folder, fire it:
+    local folder = altar and altar.Parent
+    if folder then
+        local bev = folder:FindFirstChild("PuzzleCompletedBindable")
+        if bev and bev:IsA("BindableEvent") then
+            bev:Fire()
+        end
+    end
+end
+
+-- main automated run for a single player
+local function runTempleForPlayer(player)
+    if not player.Character then return end
+    -- teleport to start
+    safeTeleportCharacter(player, CONFIG.StartSpawn.CFrame or CONFIG.StartSpawn)
+    wait(0.5)
+
+    -- follow chosen path
+    local chosen = CONFIG[CONFIG.UsePath] or CONFIG.MonsterPath
+    for _, waypoint in ipairs(chosen) do
+        if typeof(waypoint) == "Instance" and waypoint:IsA("BasePart") then
+            safeTeleportCharacter(player, waypoint.CFrame + Vector3.new(0, 2, 0))
+        elseif typeof(waypoint) == "Vector3" then
+            safeTeleportCharacter(player, CFrame.new(waypoint))
+        end
+        wait(CONFIG.MoveDelay)
+    end
+
+    -- solve puzzle: Angels then Demons
+    solvePuzzleSection(CONFIG.Puzzle.Angels)
+    wait(0.6)
+    solvePuzzleSection(CONFIG.Puzzle.Demons)
+    wait(0.6)
+
+    -- teleport player to boss pad / boss room: move them to pad location then to bossroom CFrame
+    safeTeleportCharacter(player, CONFIG.BossPad.CFrame + Vector3.new(0, 3, 0))
+    wait(0.3)
+    -- if boss room requires touching a pad to teleport, we simulate the "touch" by teleporting to boss room CFrame
+    safeTeleportCharacter(player, CONFIG.TeleportToBossRoomCFrame)
+end
+
+-- admin toggling
+AutoToggleRE.OnServerEvent:Connect(function(player, action)
+    if not isAdmin(player) then return end
+    if action == "enable" then
+        activeAdmins[player.UserId] = true
+        -- run a single auto run for admin who enabled it (or iterate through group)
+        spawn(function()
+            if activeAdmins[player.UserId] then
+                runTempleForPlayer(player)
+                -- in this basic example we disable after one run
+                activeAdmins[player.UserId] = nil
+            end
+        end)
+    elseif action == "disable" then
+        activeAdmins[player.UserId] = nil
+    end
+end)
+
+-- Optional: server command via chat (admin only) to run
+Players.PlayerAdded:Connect(function(player)
+    if isAdmin(player) then
+        player.Chatted:Connect(function(msg)
+            local lower = string.lower(msg)
+            if lower == "!autotemple on" then
+                AutoToggleRE:FireServer("enable")
+            elseif lower == "!autotemple off" then
+                AutoToggleRE:FireServer("disable")
+            end
+        end)
+    end
+end)
+
+print("[AutoTempleRun] Loaded. Edit CONFIG at top to match in-world objects.")
